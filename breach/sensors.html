@@ -1,0 +1,63 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Sensor test</title><link rel="stylesheet" href="style.css">
+<style>h2 b{font:600 15px D;margin-left:8px}.ok{color:#1D6B49}.no{color:#B23A26}.wait{color:#51625A}pre{margin:6px 0 0;min-height:22px}.sw{height:44px;border-radius:6px;border:1px solid var(--line);margin:8px 0}.pad{height:170px;background:#fff;border:1.5px solid var(--ink);border-radius:6px;display:grid;place-items:center;font:750 60px D;touch-action:none;user-select:none;-webkit-user-select:none}.row{display:flex;flex-wrap:wrap;gap:4px}</style></head>
+<body><main><h1>Sensor test</h1><p>Tap <b>Start sensors</b>, allow everything, then try each one. Copy the results at the end.</p>
+<button class="btn" id="go">Start sensors</button><div id="L"></div>
+<h2>Results</h2><button class="btn" id="cp">Copy results</button><pre id="R"></pre></main>
+<script src="face-api.js"></script><script>
+'use strict';
+const $=s=>document.querySelector(s),ROW=[
+['cam','Camera light and color','Point at something dark, then bright. Then something colorful. Lock the exposure for a fair light reading.','<video playsinline muted id="v"></video><div class="sw" id="sw"></div>',[['flip','Swap to other camera'],['lock','Lock exposure'],['torch','Flashlight on/off']]],
+['motion','Camera motion','Prop the phone up. Move, then freeze.'],
+['qr','QR scan','Point the camera at any QR code.'],
+['smile','Smile detection','Swap to the front camera, then load it.','',[['smile','Load smile detection']]],
+['compass','Compass','Hold the phone flat and turn around. North should read about 0.'],
+['still','Steady hands','Hold it level. The number is the wobble.'],
+['touch','Touch points','Put as many fingers as you can on the box.','<div class="pad" id="pad">0</div>'],
+['pitch','Pitch','Hum or whistle one steady note.'],
+['net','Offline','Turn on airplane mode and make sure Wi-Fi is off too, then turn it back on.'],
+['voice','Phone talks','You should hear a sentence.','',[['voice','Talk'],['hush','Stop talking']]],
+['nfc','NFC','Tap Scan, then hold a tag to the back of the phone. Writing replaces what is on the tag.','',[['nfc','Scan'],['nfcw','Write a test tag']]],
+['light','Real light sensor','Usually blocked by Chrome.'],
+['mag','Raw magnetometer','Usually blocked by Chrome.'],
+['ar','Augmented reality','Checks support only.']];
+$('#L').innerHTML=ROW.map(([k,n,d,h,b])=>`<div class="note"><b>${n}</b> <span id="s_${k}" class="wait">not tested</span><p class="small" style="margin:4px 0">${d}</p>${h||''}<pre id="o_${k}"></pre>${b?`<div class="host row">${b.map(([a,t])=>`<button data-a="${a}">${t}</button>`).join('')}</div>`:''}</div>`).join('');
+const st={},set=(k,ok,t,o)=>{if(ok!==null&&!(st[k]&&st[k].ok&&ok===false&&!t))st[k]={ok,t};const e=$('#s_'+k);if(t){e.textContent=t;e.className=ok===true?'ok':ok===false?'no':'wait'}if(o!==undefined)$('#o_'+k).textContent=o};
+const er=e=>(e&&e.name||'Error')+(e&&e.message?': '+e.message:'');
+let stream,track,face='environment',locked=false,torch=false,smileOn=false,started=false,camRun=0;
+async function cam(){const id=++camRun;try{stream&&stream.getTracks().forEach(t=>t.stop());set('cam',null,'starting');stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:face,width:{ideal:1280}}});track=stream.getVideoTracks()[0];locked=torch=false;const v=$('#v');v.srcObject=stream;await v.play();
+ const c=document.createElement('canvas'),g=c.getContext('2d',{willReadFrequently:true});c.width=64;c.height=48;let old=null,lo=999,hi=-1,mx=0,n=0,busy=false;
+ let bd=null;if('BarcodeDetector'in window){try{bd=new BarcodeDetector({formats:['qr_code']});set('qr',null,'looking')}catch(e){set('qr',false,er(e))}}else set('qr',false,'not in this browser (I can use a library instead)');
+ const tick=async()=>{if(id!==camRun)return;g.drawImage(v,0,0,64,48);const d=g.getImageData(0,0,64,48).data;let r=0,G=0,b=0,l=0,m=0;const cur=new Float32Array(3072);
+  for(let i=0;i<3072;i++){const y=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;l+=y;cur[i]=y;if(old)m+=Math.abs(y-old[i])>18}
+  let k=0;for(let y=18;y<30;y++)for(let x=24;x<40;x++){const i=(y*64+x)*4;r+=d[i];G+=d[i+1];b+=d[i+2];k++}
+  old=cur;l=l/3072/2.55;r=r/k|0;G=G/k|0;b=b/k|0;lo=Math.min(lo,l);hi=Math.max(hi,l);const M=Math.max(r,G,b),q=M-Math.min(r,G,b),h=!q?0:Math.round(60*(M===r?((G-b)/q+6)%6:M===G?(b-r)/q+2:(r-G)/q+4)),s=track.getSettings?track.getSettings():{};
+  $('#sw').style.background=`rgb(${r},${G},${b})`;set('cam',true,hi-lo>25?'working':'camera on, now vary the light',`light ${l.toFixed(0)}% (seen ${lo.toFixed(0)} to ${hi.toFixed(0)}%)\ncolor in center: hue ${h}, strength ${M?Math.round(q/M*100):0}%\nexposure ${locked?'locked':'automatic'}${s.exposureTime?', time '+Math.round(s.exposureTime):''}${s.iso?', ISO '+s.iso:''}`);
+  m=m/30.72;mx=Math.max(mx,m);set('motion',mx>8?true:null,mx>8?'working':'now move',`moving ${m.toFixed(0)}% of the picture, most seen ${mx.toFixed(0)}%`);
+  if(++n%4===0&&!busy){busy=true;try{if(bd){const z=await bd.detect(v);if(z[0])set('qr',true,'working','read: '+z[0].rawValue)}}catch(e){set('qr',false,er(e))}
+   try{if(smileOn&&n%8===0){const f=await faceapi.detectSingleFace(v,new faceapi.SsdMobilenetv1Options({minConfidence:.4})).withFaceExpressions();if(f){const p=Math.round(f.expressions.happy*100);set('smile',true,'working',`smile ${p}%`)}else set('smile',null,'no face in view')}}catch(e){set('smile',false,er(e))}busy=false}
+  setTimeout(tick,120)};tick()}catch(e){set('cam',false,er(e))}}
+async function go(){if(started)return;started=true;$('#go').textContent='Running';
+ const D=window.DeviceOrientationEvent,M=window.DeviceMotionEvent;const p1=D&&D.requestPermission?D.requestPermission(true).catch(er):0,p2=M&&M.requestPermission?M.requestPermission().catch(er):0;
+ await p1;await p2;set('compass',null,'waiting');set('still',null,'waiting');let a0=null,got=false,mn=1e9,seen=new Set();
+ const ori=(e)=>{const h=e.webkitCompassHeading!=null?e.webkitCompassHeading:e.absolute&&e.alpha!=null?(360-e.alpha)%360:null;if(h===null)return;got=true;seen.add(h/45|0);set('compass',true,seen.size>2?'working':'on, now turn around',`heading ${h.toFixed(0)}°, seen ${seen.size} of 8 directions`)};
+ addEventListener('deviceorientationabsolute',ori);addEventListener('deviceorientation',ori);setTimeout(()=>got||set('compass',false,'no compass data'),4000);
+ let w=0,lx=null,mo=false;addEventListener('devicemotion',e=>{const a=e.accelerationIncludingGravity;if(!a||a.x==null)return;mo=true;if(lx){w=w*.92+Math.hypot(a.x-lx[0],a.y-lx[1],a.z-lx[2])*.08*10;mn=Math.min(mn,w)}lx=[a.x,a.y,a.z];const t=Math.acos(Math.min(1,Math.abs(a.z)/(Math.hypot(a.x,a.y,a.z)||1)))*57.3;set('still',true,'working',`wobble ${w.toFixed(1)}, tipped ${t.toFixed(0)}° from flat`)});setTimeout(()=>mo||set('still',false,'no motion data'),4000);
+ let off=false;const nf=()=>{if(!navigator.onLine)off=true;set('net',off||null,off?'working':'now go offline',navigator.onLine?'online':'OFFLINE')};nf();addEventListener('online',nf);addEventListener('offline',nf);
+ for(const[k,N]of[['light','AmbientLightSensor'],['mag','Magnetometer']]){if(!(N in window)){set(k,false,'blocked by Chrome');continue}try{const s=new window[N]({frequency:5});s.onreading=()=>set(k,true,'working',k==='light'?s.illuminance+' lux':`${Math.hypot(s.x,s.y,s.z).toFixed(0)} µT`);s.onerror=e=>set(k,false,er(e.error));s.start()}catch(e){set(k,false,er(e))}}
+ if(navigator.xr)navigator.xr.isSessionSupported('immersive-ar').then(y=>set('ar',y,y?'supported':'not on this phone')).catch(e=>set('ar',false,er(e)));else set('ar',false,'not in this browser');
+ set('nfc','NDEFReader'in window?null:false,'NDEFReader'in window?'available, tap Scan':'not in this browser');
+ cam();
+ try{const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}),A=new(window.AudioContext||webkitAudioContext)();await A.resume();const an=A.createAnalyser();an.fftSize=2048;A.createMediaStreamSource(s).connect(an);const b=new Float32Array(2048);set('pitch',null,'listening');
+  setInterval(()=>{an.getFloatTimeDomainData(b);let e=0;for(const x of b)e+=x*x;if(Math.sqrt(e/2048)<.008)return;const R=[];let best=-1,bv=0,dip=false;for(let l=12;l<700;l++){let c=0,p=0;for(let i=0;i<1300;i++){c+=b[i]*b[i+l];p+=b[i]*b[i]+b[i+l]*b[i+l]}R[l]=2*c/p;if(R[l]<.3)dip=true;if(dip&&R[l]>bv+.02){bv=R[l];best=l}}if(bv<.85)return;const f=A.sampleRate/best,k=Math.round(12*Math.log2(f/440))+69;set('pitch',true,'working',`${f.toFixed(0)} Hz, note ${['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][k%12]}${Math.floor(k/12)-1}`)},150)}catch(e){set('pitch',false,er(e))}}
+let mt=0;for(const n of['touchstart','touchmove','touchend','touchcancel'])$('#pad').addEventListener(n,e=>{e.preventDefault();const k=e.targetTouches.length;$('#pad').textContent=k;if(k>mt){mt=k;set('touch',true,'working',`most at once: ${mt}. This screen reports up to ${navigator.maxTouchPoints}.`)}},{passive:false});
+const ACT={flip(){face=face==='user'?'environment':'user';cam()},
+ async lock(){try{const c=track.getCapabilities();if(!c.exposureMode||!c.exposureMode.includes('manual'))throw Error('this camera has no manual exposure');const s=track.getSettings();locked=!locked;await track.applyConstraints({advanced:[locked?{exposureMode:'manual',exposureTime:s.exposureTime}:{exposureMode:'continuous'}]});st.lock={ok:true,t:'working'}}catch(e){locked=false;st.lock={ok:false,t:er(e)};alert('Exposure lock: '+er(e))}},
+ async torch(){try{const c=track.getCapabilities();if(!c.torch)throw Error('no flashlight on this camera, use the back one');torch=!torch;await track.applyConstraints({advanced:[{torch}]});st.torch={ok:true,t:'command accepted'}}catch(e){torch=false;st.torch={ok:false,t:er(e)};alert('Flashlight: '+er(e))}},
+ async smile(){try{set('smile',null,'loading');await faceapi.nets.ssdMobilenetv1.loadFromUri('.');await faceapi.nets.faceExpressionNet.loadFromUri('.');smileOn=true;set('smile',null,'loaded, look at the camera')}catch(e){set('smile',false,er(e))}},
+ hush(){clearTimeout(ACT.t);try{speechSynthesis.cancel()}catch{}},
+ voice(){if(!window.speechSynthesis)return set('voice',false,'not in this browser');ACT.hush();const u=ACT.u=new SpeechSynthesisUtterance('Hello. This is customer support. We are sorry.');const fin=()=>{if(ACT.u!==u)return;ACT.u=null;ACT.hush();set('voice',true,'played once, then stopped')};u.onend=fin;u.onerror=e=>{if(ACT.u===u)set('voice',false,'error: '+e.error)};set('voice',null,'talking');setTimeout(()=>speechSynthesis.speak(u),150);ACT.t=setTimeout(fin,7000)},
+ async nfc(){try{const n=new NDEFReader();await n.scan();set('nfc',null,'scanning, hold a tag to the phone');n.onreading=e=>{const r=[...e.message.records].map(r=>r.recordType==='text'||r.recordType==='url'?new TextDecoder(r.encoding||'utf-8').decode(r.data):r.recordType);set('nfc',true,'working',`tag ${e.serialNumber||'?'}\n${r.join('\n')||'(empty)'}`)};n.onreadingerror=()=>set('nfc',null,'saw something, but it is not a readable tag')}catch(e){set('nfc',false,'NDEFReader'in window?er(e):'not in this browser')}},
+ async nfcw(){if(!confirm('This replaces whatever is on the tag. Use a blank or spare one. Continue?'))return;try{set('nfc',null,'hold a tag to the phone');await new NDEFReader().write('Sensor test');set('nfc',true,'wrote a tag')}catch(e){set('nfc',false,'NDEFReader'in window?er(e):'not in this browser')}}};
+$('#go').onclick=go;document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b)ACT[b.dataset.a]()});
+$('#cp').onclick=async()=>{const N=Object.fromEntries(ROW.map(r=>[r[0],r[1]]));N.lock='Exposure lock';N.torch='Flashlight';const t=Object.entries(N).map(([k,n])=>{const e=$('#s_'+k),o=$('#o_'+k),s=e?e.textContent:st[k]?st[k].t:'not tested',g=e?e.className==='ok':st[k]&&st[k].ok,bad=e?e.className==='no':st[k]&&!st[k].ok;return`${g?'OK ':bad?'NO ':'?  '} ${n}: ${s}${o&&o.textContent?' | '+o.textContent.replace(/\n/g,', '):''}`}).join('\n')+'\n'+navigator.userAgent;$('#R').textContent=t;try{await navigator.clipboard.writeText(t);$('#cp').textContent='Copied'}catch{$('#cp').textContent='Select the text below and copy it'}};
+</script></body></html>
